@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Connect 4 — Online Multiplayer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body {
+      margin: 0;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      font-family: sans-serif;
+      background: #bfecee;
+    }
+    .wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    canvas {
+      border-radius: 10px;
+      box-shadow: 0 16px 50px rgba(0,0,0,.18);
+      cursor: pointer;
+    }
+    #status {
+      min-height: 28px;
+      font-weight: 800;
+      text-align: center;
+    }
+    input, button {
+      padding: 8px 12px;
+      margin: 4px;
+      font-weight: 600;
+    }
+    .legend {
+      font-size: 14px;
+      display: flex;
+      gap: 16px;
+      align-items: center;
+    }
+    .dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      display: inline-block;
+      margin-right: 6px;
+      border: 2px solid #666;
+    }
+    .p1 { background:#00ffff }
+    .p2 { background:#ff7258 }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div>
+      <input id="roomId" placeholder="Room code">
+      <button id="createRoom">Create</button>
+      <button id="joinRoom">Join</button>
+    </div>
+    <canvas id="game" width="700" height="700"></canvas>
+    <div id="status"></div>
+    <div>
+      <button id="restart">Restart</button>
+      <div class="legend">
+        <span><span class="dot p1"></span>Player 1</span>
+        <span><span class="dot p2"></span>Player 2</span>
+      </div>
+    </div>
+  </div>
+
+<script type="module">
+// ---------------- Firebase ----------------
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+import { getDatabase, ref, set, onValue, get } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBbiZZqioKU1-1ut6MRsz4AqGwTcHljTvQ",
+  authDomain: "connect-4-online-game.firebaseapp.com",
+  databaseURL: "https://connect-4-online-game-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "connect-4-online-game",
+  storageBucket: "connect-4-online-game.appspot.com",
+  messagingSenderId: "162920799261",
+  appId: "1:162920799261:web:4048c31daad2135f7b3af4",
+  measurementId: "G-HY7QHMD36N"
+};
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+
+// ---------------- Game ----------------
+const COLS=7, ROWS=6;
+const CANVAS=document.getElementById("game");
+const ctx=CANVAS.getContext("2d");
+const CELL=80, R=30;
+const OFFSET_X=40, OFFSET_Y=40;
+
+let board, currentPlayer, gameOver, winningCells;
+let roomId=null, playerNumber=null;
+
+const statusEl=document.getElementById("status");
+const restartBtn=document.getElementById("restart");
+
+function initBoard(){
+  board=Array.from({length:ROWS},()=>Array(COLS).fill(0));
+  currentPlayer=1; gameOver=false; winningCells=null;
+  render();
+}
+
+// Draw board
+function render(){
+  ctx.clearRect(0,0,CANVAS.width,CANVAS.height);
+
+  // Draw blue frame
+  ctx.fillStyle="#2a5dff"; 
+  ctx.fillRect(OFFSET_X-20, OFFSET_Y-20, COLS*CELL+40, ROWS*CELL+40);
+
+  // Draw holes and discs
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const x=OFFSET_X+c*CELL+CELL/2, y=OFFSET_Y+r*CELL+CELL/2;
+
+      // Punch out hole
+      ctx.beginPath();
+      ctx.arc(x, y, R, 0, Math.PI*2);
+      ctx.fillStyle="#fff";
+      ctx.fill();
+
+      // Draw disc if placed
+      if(board[r][c]===1){
+        ctx.beginPath();
+        ctx.arc(x,y,R-4,0,Math.PI*2);
+        ctx.fillStyle="#00ffff";
+        ctx.fill();
+      }
+      if(board[r][c]===2){
+        ctx.beginPath();
+        ctx.arc(x,y,R-4,0,Math.PI*2);
+        ctx.fillStyle="#ff7258";
+        ctx.fill();
+      }
+    }
+  }
+
+  // Winning line
+  if(winningCells){
+    ctx.beginPath();
+    const [[r1,c1],[r2,c2]]=[winningCells[0],winningCells[3]];
+    ctx.moveTo(OFFSET_X+c1*CELL+CELL/2,OFFSET_Y+r1*CELL+CELL/2);
+    ctx.lineTo(OFFSET_X+c2*CELL+CELL/2,OFFSET_Y+r2*CELL+CELL/2);
+    ctx.lineWidth=6; ctx.strokeStyle="#fff"; ctx.stroke();
+  }
+}
+
+function getRow(col){for(let r=ROWS-1;r>=0;r--)if(board[r][col]===0)return r;return-1;}
+function isFull(){return board[0].every(v=>v!==0);}
+function checkWin(p){
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS-3;c++)
+    if([0,1,2,3].every(i=>board[r][c+i]===p))return [[r,c],[r,c+1],[r,c+2],[r,c+3]];
+  for(let c=0;c<COLS;c++)for(let r=0;r<ROWS-3;r++)
+    if([0,1,2,3].every(i=>board[r+i][c]===p))return [[r,c],[r+1,c],[r+2,c],[r+3,c]];
+  for(let r=0;r<ROWS-3;r++)for(let c=0;c<COLS-3;c++)
+    if([0,1,2,3].every(i=>board[r+i][c+i]===p))return [[r,c],[r+1,c+1],[r+2,c+2],[r+3,c+3]];
+  for(let r=3;r<ROWS;r++)for(let c=0;c<COLS-3;c++)
+    if([0,1,2,3].every(i=>board[r-i][c+i]===p))return [[r,c],[r-1,c+1],[r-2,c+2],[r-3,c+3]];
+  return null;
+}
+
+// Handle player input
+CANVAS.addEventListener("click", e=>{
+  if(!roomId || !playerNumber || gameOver) return;
+  if(currentPlayer!==playerNumber) return; // not your turn
+  const rect=CANVAS.getBoundingClientRect();
+  const col=Math.floor((e.clientX-rect.left-OFFSET_X)/CELL);
+  if(col<0||col>=COLS) return;
+  const row=getRow(col); if(row===-1) return;
+  board[row][col]=playerNumber;
+  winningCells=checkWin(playerNumber);
+  if(winningCells){gameOver=true;}
+  else if(isFull()){gameOver=true;}
+  else currentPlayer=(currentPlayer===1?2:1);
+
+  set(ref(db,"rooms/"+roomId),{board,currentPlayer,winningCells,gameOver});
+});
+
+// Sync with Firebase
+function joinRoom(id,isCreator){
+  roomId=id;
+  const roomRef=ref(db,"rooms/"+roomId);
+  if(isCreator){
+    playerNumber=1;
+    set(roomRef,{board, currentPlayer:1, winningCells:null, gameOver:false});
+  }else{
+    playerNumber=2;
+    get(roomRef).then(snap=>{
+      if(!snap.exists()) alert("Room not found!");
+    });
+  }
+  onValue(roomRef,snap=>{
+    const data=snap.val(); if(!data) return;
+    board=data.board; currentPlayer=data.currentPlayer;
+    winningCells=data.winningCells; gameOver=data.gameOver;
+    statusEl.textContent = gameOver ? (winningCells?`🎉 Somebody wins!`:"🤝 Draw") :
+      (currentPlayer===playerNumber?"Your turn":"Opponent's turn");
+    render();
+  });
+}
+
+// Buttons
+document.getElementById("createRoom").onclick=()=>{
+  const id=document.getElementById("roomId").value.trim();
+  if(!id) return alert("Enter room code!");
+  initBoard(); joinRoom(id,true);
+};
+document.getElementById("joinRoom").onclick=()=>{
+  const id=document.getElementById("roomId").value.trim();
+  if(!id) return alert("Enter room code!");
+  initBoard(); joinRoom(id,false);
+};
+restartBtn.onclick=()=>{ 
+  if(roomId) set(ref(db,"rooms/"+roomId),{board:Array.from({length:ROWS},()=>Array(COLS).fill(0)),currentPlayer:1,winningCells:null,gameOver:false}); 
+};
+
+initBoard();
+</script>
+</body>
+</html>
